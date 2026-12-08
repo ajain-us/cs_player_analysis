@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS2 Neural Rating & Tactical Coaching</title>
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">CS2</div>
+      <div>
+        <h1>Neural Rating & Coaching Lab</h1>
+        <p class="subtitle">Round Win-Probability-Added (WPA) • CT/T Roles • Economy & Resources • Mechanics</p>
+      </div>
+    </div>
+    <div class="controls">
+      <select id="playerSelect" aria-label="Select Player"></select>
+      <select id="mapFilterSelect" aria-label="Filter by Map">
+        <option value="all">All Maps (Overall)</option>
+      </select>
+      <select id="matchSelect" aria-label="Select Match"></select>
+      <button id="loadDemosToggleBtn" class="btn-primary" type="button">Load Demos</button>
+      <button id="exportHtmlBtn" class="btn-secondary" type="button">Export HTML</button>
+      <span id="nnBadge" class="badge">NN Status</span>
+    </div>
+  </header>
+
+  <section id="loadDemosDrawer" class="faceit-drawer hidden">
+    <div class="drawer-inner">
+      <div class="drawer-grid">
+        <div id="demoDropZone" class="drop-zone">
+          <div><strong>Upload `.dem`, `.dem.zst`, or `.dem.gz` files</strong></div>
+          <p class="subtitle">Drag &amp; drop replay files here or browse from CS2 (`game/csgo/replays/`) or FACEIT/HLTV downloads.</p>
+          <input id="demoFileInput" type="file" multiple accept=".dem,.zst,.gz" class="hidden" />
+          <button id="demoBrowseBtn" class="btn-secondary" type="button">Choose Replay Files...</button>
+        </div>
+
+        <div class="path-ingest-box">
+          <div><strong>Or Load Local Folder / Replay Path</strong></div>
+          <p class="subtitle">Paste a folder of `.dem`/`.dem.zst`/`.dem.gz` replays or parsed Parquet dirs (no upload copy needed):</p>
+          <div class="faceit-form">
+            <input id="ingestPathInput" type="text" placeholder="e.g. C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\replays" style="flex:1; min-width:260px;" />
+            <button id="ingestPathBtn" class="btn-primary" type="button">Scan &amp; Analyze</button>
+            <button id="useRawDirBtn" class="btn-secondary" type="button">Use Default Raw Folder</button>
+            <button id="retrainNnBtn" class="btn-secondary" type="button" title="Retrain PyTorch CS2WinProbNet on all loaded matches">Retrain WPA NN</button>
+          </div>
+          <div id="demoActionStatus" class="status-line"></div>
+        </div>
+      </div>
+
+      <details class="optional-faceit">
+        <summary>Optional: Auto-fetch via FACEIT API (only needed if you have a FACEIT API key with Downloads scope)</summary>
+        <div class="faceit-form" style="margin-top:8px;">
+          <input id="faceitPlayerInput" type="text" placeholder="FACEIT nickname or SteamID64" />
+          <input id="faceitKeyInput" type="password" placeholder="FACEIT API key (or FACEIT_API_KEY env)" />
+          <input id="faceitLimitInput" type="number" min="1" max="50" value="5" style="width:82px" title="Max matches" />
+          <button id="faceitFetchBtn" class="btn-secondary" type="button">Fetch &amp; Analyze</button>
+          <span id="faceitStatus" class="subtitle"></span>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <main class="container">
+    <section id="emptyStateBanner" class="card empty-banner hidden">
+      <strong>Welcome — Load Your Own CS2 Demos (No API Key Needed)</strong>
+      <p class="subtitle" style="margin-top:6px;">
+        Drop `.dem`, `.dem.zst`, or `.dem.gz` files into the <strong>Load Demos</strong> panel above, or paste your Steam CS2 replays directory
+        (<code>...\Counter-Strike Global Offensive\game\csgo\replays</code>) and click <strong>Scan &amp; Analyze</strong>.
+      </p>
+    </section>
+    <section class="hero-grid" id="heroSection">
+      <div class="card rating-card">
+        <div class="card-label">HYBRID NN RATING</div>
+        <div class="rating-row">
+          <div class="rating-big" id="rating100">--</div>
+          <div class="rating-sub">
+            <div>/ 100</div>
+            <div id="hltvRating" class="hltv-pill">HLTV: --</div>
+            <div id="wpaDelta" class="wpa-pill">WPA/rd: --</div>
+          </div>
+        </div>
+        <div class="meta-line" id="playerMeta">Select a player to inspect multi-demo career analytics</div>
+      </div>
+
+      <div class="card roles-card">
+        <div class="card-label">CT & T TACTICAL ROLES</div>
+        <div class="role-pair">
+          <div class="role-box ct">
+            <span class="side-tag">CT SIDE</span>
+            <strong id="ctRole">--</strong>
+            <small id="ctZone">Primary zone: --</small>
+          </div>
+          <div class="role-box t">
+            <span class="side-tag">T SIDE</span>
+            <strong id="tRole">--</strong>
+            <small id="tZone">Primary zone: --</small>
+          </div>
+        </div>
+        <div id="roleBreakdown" class="role-bars"></div>
+      </div>
+
+      <div class="card pillars-card">
+        <div class="card-label">5-PILLAR PERFORMANCE PROFILE</div>
+        <div class="pillar-layout">
+          <svg id="radarSvg" viewBox="0 0 260 220" class="radar-svg"></svg>
+          <div id="pillarList" class="pillar-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">PER-MAP OVERVIEW</div>
+            <h2>Overall vs. Map Breakdown</h2>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Map</th>
+                <th>Matches</th>
+                <th>Rds</th>
+                <th>Rating</th>
+                <th>HLTV</th>
+                <th>WPA/rd</th>
+                <th>K/D</th>
+                <th>ADR</th>
+                <th>CT / T Role</th>
+              </tr>
+            </thead>
+            <tbody id="perMapBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">MATCH HISTORY</div>
+            <h2>All Analyzed Demos (Click to Inspect)</h2>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Match ID</th>
+                <th>Map</th>
+                <th>Rds</th>
+                <th>Rating</th>
+                <th>WPA/rd</th>
+                <th>K/D</th>
+                <th>ADR</th>
+                <th>KAST</th>
+              </tr>
+            </thead>
+            <tbody id="matchHistoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="faceitSeasonSection" style="display:none">
+      <div class="card-header">
+        <div>
+          <div class="card-label">2026 FACEIT SEASON HISTORY (DATA API)</div>
+          <h2 id="seasonTitle">All FACEIT Matches Overview</h2>
+        </div>
+        <span id="seasonEloBadge" class="badge">FACEIT Elo</span>
+      </div>
+      <div class="kpi-strip" id="seasonKpis" style="grid-template-columns: repeat(4, 1fr)"></div>
+      <div class="grid-2" style="margin-top: 12px">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Map</th><th>Matches</th><th>W-L</th><th>Win %</th><th>K/D</th><th>ADR</th><th>HS %</th><th>Entry %</th><th>Util ADR</th>
+              </tr>
+            </thead>
+            <tbody id="seasonMapBody"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap" style="max-height:320px">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th><th>Map</th><th>Score</th><th>Res</th><th>K/D/A</th><th>ADR</th><th>HS %</th><th>Source</th>
+              </tr>
+            </thead>
+            <tbody id="seasonMatchesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">COACHING DIAGNOSTICS</div>
+            <h2>Strengths, Leaks & Practice Drills</h2>
+          </div>
+        </div>
+        <div class="coach-columns">
+          <div>
+            <h3>Top Strengths</h3>
+            <ul id="strengthsList" class="diag-list"></ul>
+            <h3>Priority Leaks</h3>
+            <ul id="leaksList" class="diag-list"></ul>
+          </div>
+          <div>
+            <h3>Targeted Drills</h3>
+            <ul id="drillsList" class="diag-list"></ul>
+            <h3>Highest-Impact Mistake Rounds</h3>
+            <ul id="mistakesList" class="diag-list"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">SPATIAL HEATMAP</div>
+            <h2>2D Positioning & Map Presence</h2>
+          </div>
+          <select id="heatmapSelect" aria-label="Select Heatmap"></select>
+        </div>
+        <canvas id="heatmapCanvas" width="420" height="420" class="heatmap-canvas"></canvas>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">RESOURCES PER ROUND</div>
+            <h2>Economy & Buy-Tier ROI</h2>
+          </div>
+        </div>
+        <div class="kpi-strip" id="econKpis"></div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Buy Tier</th>
+              <th>Rounds</th>
+              <th>Win %</th>
+              <th>Avg Equip</th>
+              <th>Avg Dmg</th>
+              <th>Avg WPA</th>
+              <th>Survival %</th>
+            </tr>
+          </thead>
+          <tbody id="buyTierBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">COMBAT, MECHANICS & UTILITY</div>
+            <h2>Granular Telemetry Breakdown</h2>
+          </div>
+        </div>
+        <div class="telemetry-grid" id="telemetryGrid"></div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">ROUND &amp; DUEL SWINGS (NN WIN PROBABILITY)</div>
+            <h2>High-Leverage Duel Swings</h2>
+          </div>
+        </div>
+        <div class="kpi-strip swing-kpis" id="swingKpis"></div>
+        <div class="coach-columns">
+          <div>
+            <h3>Biggest Positive Duel Swings</h3>
+            <ul id="posDuelsList" class="diag-list"></ul>
+          </div>
+          <div>
+            <h3>Costliest Duel Losses</h3>
+            <ul id="negDuelsList" class="diag-list"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-label">CT VS T SIDE SPLITS &amp; WEAPON MASTERY</div>
+            <h2>Side Comparison, Weapons &amp; Clutches</h2>
+          </div>
+        </div>
+        <table class="data-table" style="margin-bottom:12px">
+          <thead>
+            <tr>
+              <th>Side</th><th>Rds</th><th>Win %</th><th>K/D</th><th>ADR</th><th>KAST</th><th>Open %</th><th>Rd Swing</th><th>Duel Swing</th>
+            </tr>
+          </thead>
+          <tbody id="sideSplitsBody"></tbody>
+        </table>
+        <div class="kpi-strip" id="clutchMultiStrip"></div>
+        <div class="table-wrap" style="max-height:220px">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Weapon</th><th>Kills</th><th>HS %</th><th>Damage</th><th>Acc %</th><th>Counter-Strafe</th>
+              </tr>
+            </thead>
+            <tbody id="weaponsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-label">ROUND WIN PROBABILITY TIMELINE</div>
+          <h2>Match Inspector &amp; NN Win-Probability Curve</h2>
+        </div>
+        <select id="roundCurveSelect" aria-label="Select Round Curve"></select>
+      </div>
+      <canvas id="wpaCanvas" width="960" height="220" class="wpa-canvas"></canvas>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Match</th>
+              <th>Rd</th>
+              <th>Side</th>
+              <th>Role</th>
+              <th>Buy Tier</th>
+              <th>Equip</th>
+              <th>Weapon</th>
+              <th>K/D</th>
+              <th>Dmg</th>
+              <th>KAST</th>
+              <th>Duel Swing</th>
+              <th>WPA Δ</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody id="roundsBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=10"></script>
+</body>
+</html>

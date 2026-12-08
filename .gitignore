@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+dist/
+build/
+*.egg-info/
+*.duckdb*
+*.dem
+*.dem.zst
+*.dem.gz
+*_dashboard.html
+cs2_report.html
+_ref_*/

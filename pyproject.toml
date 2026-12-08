@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cs2-rating"
+version = "0.1.0"
+description = "Comprehensive CS2 player rating, role, economy, neural WPA, and coaching analytics system"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "demoparser2>=0.38.0",
+    "pandas>=2.2.0",
+    "pyarrow>=16.0.0",
+    "duckdb>=1.1.0",
+    "numpy>=2.0.0",
+    "scipy>=1.13.0",
+    "scikit-learn>=1.5.0",
+    "torch>=2.3.0",
+    "huggingface_hub>=0.25.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "tqdm>=4.66.0",
+    "pydantic>=2.7.0",
+    "requests>=2.31.0",
+    "zstandard>=0.23.0",
+]
+
+[project.scripts]
+cs2-rating = "cs2_rating.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cs2_rating = ["dashboard/static/*", "dashboard/static/maps/*.png", "weights/*.pt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
